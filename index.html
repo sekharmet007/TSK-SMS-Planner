@@ -679,8 +679,23 @@
       }
 
       const STORAGE_PREFIX = 'bf_caster_optimizer_v1_';
-      let state = loadStateForDate(getTodayISO());
-      let activeTab = 'deck';
+      const LAST_STATE_KEY = STORAGE_PREFIX + 'LAST_STATE';
+      const LAST_TAB_KEY = STORAGE_PREFIX + 'LAST_TAB';
+
+      function loadInitialState() {
+        const lastRaw = safeGetStorage(LAST_STATE_KEY);
+        if (lastRaw) {
+          try {
+            const parsed = JSON.parse(lastRaw);
+            return normalizeState(parsed, parsed.date || getTodayISO());
+          } catch (e) {}
+        }
+        return loadStateForDate(getTodayISO());
+      }
+
+      let state = loadInitialState();
+      let activeTab = safeGetStorage(LAST_TAB_KEY) || 'deck';
+      if (!['deck', 'optimizer', 'inputs', 'ledger'].includes(activeTab)) activeTab = 'deck';
       let charts = { envelope: null, shift: null, pace: null, deckTons: null, deckHeats: null, deckPace: null };
       let toastTimer = null;
 
@@ -727,7 +742,9 @@
       }
 
       function saveState() {
-        safeSetStorage(STORAGE_PREFIX + state.date, JSON.stringify(state));
+        const serialized = JSON.stringify(state);
+        safeSetStorage(STORAGE_PREFIX + state.date, serialized);
+        safeSetStorage(LAST_STATE_KEY, serialized);
       }
 
       function showToast(msg, duration = 2200) {
@@ -3080,6 +3097,7 @@
       document.getElementById('planDate').addEventListener('change', (e) => {
         if (!e.target.value) return;
         state = loadStateForDate(e.target.value);
+        saveState();
         renderAll();
         showToast(`Loaded plan for ${state.date}`);
       });
@@ -3096,6 +3114,7 @@
       document.querySelectorAll('.tab-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           activeTab = btn.dataset.tab;
+          safeSetStorage(LAST_TAB_KEY, activeTab);
           renderAll();
         });
       });
@@ -3111,6 +3130,10 @@
       document.getElementById('applyRecommendedFixBtn').addEventListener('click', () => app.applyCleanOptimal());
       document.getElementById('deckToggleCatchupBtn').addEventListener('click', () => app.toggleCatchup());
       document.getElementById('deckApplyOptimalBtn').addEventListener('click', () => app.applyCleanOptimal());
+      document.getElementById('deckLiveHeatsInput').addEventListener('input', (e) => {
+        state.realtime.customLiveHeats = parseNullableNum(e.target.value);
+        saveState();
+      });
       document.getElementById('deckLiveHeatsInput').addEventListener('change', (e) => {
         state.realtime.customLiveHeats = parseNullableNum(e.target.value);
         saveState();
@@ -3136,6 +3159,10 @@
         state.realtime.elapsedHours = parseFloat(e.target.value);
         saveState();
         renderAll();
+      });
+      document.getElementById('customLiveHeatsInput').addEventListener('input', (e) => {
+        state.realtime.customLiveHeats = parseNullableNum(e.target.value);
+        saveState();
       });
       document.getElementById('customLiveHeatsInput').addEventListener('change', (e) => {
         state.realtime.customLiveHeats = parseNullableNum(e.target.value);
@@ -3319,6 +3346,20 @@
           statusEl.textContent = 'Could not reach URL from preview. Use Copy or Download CSV.';
           statusEl.className = 'text-[10px] text-rose-500 font-semibold';
         }
+      });
+
+      // Guarantee last-entered value persists before any page refresh or tab switch on mobile/desktop
+      function flushPendingSave() {
+        const active = document.activeElement;
+        if (active && (active.tagName === 'INPUT' || active.tagName === 'SELECT')) {
+          active.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        saveState();
+      }
+      window.addEventListener('pagehide', flushPendingSave);
+      window.addEventListener('beforeunload', flushPendingSave);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushPendingSave();
       });
 
       // Reset Modal
